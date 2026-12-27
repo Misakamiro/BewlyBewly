@@ -36,7 +36,7 @@
     "lint:fix": "eslint --fix",
     "test": "vitest run",
     "typecheck": "vue-tsc",
-    "postinstall": "npx simple-git-hooks",
+    "postinstall": "simple-git-hooks",
     "knip": "knip",
     "submit": "run-p submit:*",
     "submit:chrome": "pnpm wxt submit --chrome-zip ./extension.zip",
