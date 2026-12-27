@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onKeyStroke } from '@vueuse/core'
+import { onKeyStroke, useEventListener } from '@vueuse/core'
 import type { Ref } from 'vue'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -10,7 +10,7 @@ import { accessKey, settings } from '~/logic'
 import type { AppForYouResult, Item as AppVideoItem } from '~/models/video/appForYou'
 import { Type as ThreePointV2Type } from '~/models/video/appForYou'
 import type { forYouResult, Item as VideoItem } from '~/models/video/forYou'
-import api from '~/utils/api'
+import api, { isBackgroundMessagingAvailable, isExtensionContextInvalidated } from '~/utils/api'
 import { TVAppKey } from '~/utils/authProvider'
 import { isUsableWebRecommendationItem, type UsableWebRecommendationItem } from '~/utils/recommendation'
 import { isVerticalVideo } from '~/utils/uriParse'
@@ -61,6 +61,8 @@ const needToLoginFirst = ref<boolean>(false)
 const containerRef = ref<HTMLElement>() as Ref<HTMLElement>
 const refreshIdx = ref<number>(1)
 const noMoreContent = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
+const contextInvalidated = ref<boolean>(false)
 const { handleReachBottom, handlePageRefresh, haveScrollbar } = useBewlyApp()
 const activatedAppVideo = ref<AppVideoItem | null>()
 const videoCardRef = ref(null)
@@ -68,9 +70,42 @@ const showDislikeDialog = ref<boolean>(false)
 const selectedDislikeReason = ref<number>(1)
 const PAGE_SIZE = 30
 let requestGeneration = 0
+let lastWakeRetryAt = 0
+const WAKE_RETRY_COOLDOWN_MS = 3000
 // 过滤器连续滤空整页的兜底次数,避免个别过滤条件直接掐死整条推荐流
 const MAX_CONSECUTIVE_FILTERED_EMPTY_PAGES = 3
 let consecutiveFilteredEmptyPages = 0
+
+const hasVisibleItems = computed(() =>
+  settings.value.recommendationMode === 'web'
+    ? videoList.value.some(v => v.item)
+    : appVideoList.value.some(v => v.item),
+)
+
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden')
+    return
+  if (isLoading.value || needToLoginFirst.value || hasVisibleItems.value)
+    return
+  if (!loadFailed.value && !noMoreContent.value)
+    return
+  if (!isBackgroundMessagingAvailable()) {
+    contextInvalidated.value = true
+    return
+  }
+  const now = Date.now()
+  if (now - lastWakeRetryAt < WAKE_RETRY_COOLDOWN_MS)
+    return
+  lastWakeRetryAt = now
+  initData().catch(console.error)
+}
+
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
+
+function reloadCurrentPage() {
+  location.reload()
+}
 
 onKeyStroke((e: KeyboardEvent) => {
   if (showDislikeDialog.value) {
@@ -121,6 +156,8 @@ async function initData() {
   requestGeneration++
   refreshIdx.value = 1
   noMoreContent.value = false
+  loadFailed.value = false
+  contextInvalidated.value = isExtensionContextInvalidated()
   needToLoginFirst.value = false
   consecutiveFilteredEmptyPages = 0
   videoList.value.length = 0
@@ -191,7 +228,8 @@ async function getRecommendVideos(generation = requestGeneration): Promise<void>
       return
 
     if (!response) {
-      noMoreContent.value = true
+      contextInvalidated.value = isExtensionContextInvalidated()
+      loadFailed.value = true
       return
     }
 
@@ -261,13 +299,14 @@ async function getRecommendVideos(generation = requestGeneration): Promise<void>
     }
     else {
       console.error('Failed to load web recommendations:', response.code, response.message)
-      noMoreContent.value = true
+      loadFailed.value = true
     }
   }
   catch (error) {
     if (generation === requestGeneration) {
       console.error('Failed to request web recommendations:', error)
-      noMoreContent.value = true
+      contextInvalidated.value = isExtensionContextInvalidated()
+      loadFailed.value = true
     }
   }
   finally {
@@ -275,7 +314,7 @@ async function getRecommendVideos(generation = requestGeneration): Promise<void>
       const filledItems = videoList.value.filter(video => video.item)
       videoList.value = filledItems
 
-      if (!needToLoginFirst.value && !noMoreContent.value) {
+      if (!needToLoginFirst.value && !noMoreContent.value && !loadFailed.value) {
         await nextTick()
         if (!await haveScrollbar() || filledItems.length < PAGE_SIZE || filledItems.length < 1)
           await getRecommendVideos(generation)
@@ -311,7 +350,8 @@ async function getAppRecommendVideos(generation = requestGeneration): Promise<vo
       return
 
     if (!response) {
-      noMoreContent.value = true
+      contextInvalidated.value = isExtensionContextInvalidated()
+      loadFailed.value = true
       return
     }
 
@@ -379,13 +419,14 @@ async function getAppRecommendVideos(generation = requestGeneration): Promise<vo
     }
     else {
       console.error('Failed to load app recommendations:', response.code, response.message)
-      noMoreContent.value = true
+      loadFailed.value = true
     }
   }
   catch (error) {
     if (generation === requestGeneration) {
       console.error('Failed to request app recommendations:', error)
-      noMoreContent.value = true
+      contextInvalidated.value = isExtensionContextInvalidated()
+      loadFailed.value = true
     }
   }
   finally {
@@ -393,7 +434,7 @@ async function getAppRecommendVideos(generation = requestGeneration): Promise<vo
       const filledItems = appVideoList.value.filter(video => video.item)
       appVideoList.value = filledItems
 
-      if (!needToLoginFirst.value && !noMoreContent.value) {
+      if (!needToLoginFirst.value && !noMoreContent.value && !loadFailed.value) {
         await nextTick()
         if (!await haveScrollbar() || filledItems.length < PAGE_SIZE || filledItems.length < 1)
           await getAppRecommendVideos(generation)
@@ -488,8 +529,22 @@ defineExpose({ initData })
     </div>
 
     <Loading v-show="isLoading" />
+    <!-- load failed / extension reloaded -->
+    <Empty
+      v-if="loadFailed && !isLoading && !needToLoginFirst"
+      class="pb-4"
+      :description="contextInvalidated ? '扩展已更新或重载，请刷新页面恢复内容' : $t('common.no_more_content')"
+    >
+      <Button type="primary" @click="contextInvalidated ? reloadCurrentPage() : initData()">
+        {{ $t('common.operation.refresh') }}
+      </Button>
+    </Empty>
     <!-- no more content -->
-    <Empty v-if="noMoreContent" class="pb-4" :description="$t('common.no_more_content')" />
+    <Empty v-else-if="noMoreContent && !isLoading" class="pb-4" :description="$t('common.no_more_content')">
+      <Button v-if="!hasVisibleItems" type="primary" @click="initData()">
+        {{ $t('common.operation.refresh') }}
+      </Button>
+    </Empty>
   </div>
 </template>
 

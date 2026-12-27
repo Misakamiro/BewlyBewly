@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import type { Ref } from 'vue'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -33,7 +34,23 @@ const isLoading = ref<boolean>(false)
 const containerRef = ref<HTMLElement>() as Ref<HTMLElement>
 const pn = ref<number>(1)
 const noMoreContent = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
 const { handleReachBottom, handlePageRefresh, haveScrollbar } = useBewlyApp()
+
+let lastWakeRetryAt = 0
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden' || isLoading.value)
+    return
+  if (videoList.value.some(v => v.item) || !loadFailed.value)
+    return
+  const now = Date.now()
+  if (now - lastWakeRetryAt < 3000)
+    return
+  lastWakeRetryAt = now
+  initData()
+}
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
 
 onMounted(() => {
   initData()
@@ -46,6 +63,7 @@ onActivated(() => {
 
 async function initData() {
   noMoreContent.value = false
+  loadFailed.value = false
   videoList.value.length = 0
   pn.value = 1
   await getData()
@@ -87,12 +105,18 @@ async function getTrendingVideos() {
     let lastVideoListLength = videoList.value.length
     videoList.value.push(...pendingVideos)
 
-    const response: TrendingResult = await api.video.getPopularVideos({
-      pn: pn.value++,
+    const response: TrendingResult | undefined = await api.video.getPopularVideos({
+      pn: pn.value,
       ps: 30,
     })
 
+    if (!response) {
+      loadFailed.value = true
+      return
+    }
+
     if (response.code === 0) {
+      pn.value++
       noMoreContent.value = response.data.no_more
 
       const resData = [] as VideoItem[]
@@ -118,6 +142,13 @@ async function getTrendingVideos() {
         getTrendingVideos()
       }
     }
+    else {
+      loadFailed.value = true
+    }
+  }
+  catch (error) {
+    console.warn('[BewlyBewly] 加载热门视频失败:', error)
+    loadFailed.value = true
   }
   finally {
     videoList.value = videoList.value.filter(video => video.item)
@@ -160,6 +191,12 @@ defineExpose({ initData })
         :horizontal="gridLayout !== 'adaptive'"
       />
     </div>
+
+    <Empty v-if="loadFailed && !isLoading && videoList.length === 0" class="pb-4" :description="$t('common.no_more_content')">
+      <Button type="primary" @click="initData()">
+        {{ $t('common.operation.refresh') }}
+      </Button>
+    </Empty>
   </div>
 </template>
 

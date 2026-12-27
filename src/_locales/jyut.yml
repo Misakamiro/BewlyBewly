@@ -150,11 +150,15 @@ settings:
   group_sponsor_block: 影片內推廣標記（SponsorBlock）
   enable_sponsor_block_mark: 喺進度條度標記推廣片段
   enable_sponsor_block_mark_desc: >
-    喺影片進度條度標記 UP 主嘅恰飯／自推廣片段。分段資料嚟自 BilibiliSponsorBlock 社群資料庫（bsbsb.top），
-    對影片頁同抽屜入面開嘅影片生效。
+    喺影片進度條度標記 UP 主嘅恰飯／自推廣片段。分段資料嚟自 Re:BilibiliSponsorBlock 社群資料庫
+    （內建 bsb.mugendaimewtype.com 同 bsb.prts.cc 雙主節點自動切換），對影片頁同抽屜入面開嘅影片生效。
   enable_sponsor_block_auto_skip: 自動跳過推廣片段
   enable_sponsor_block_auto_skip_desc: >
     播到推廣片段嗰陣就自動跳去片段完結嗰度，仲會提示你。
+  sponsor_block_server_url: 自訂資料伺服器
+  sponsor_block_server_url_desc: >
+    留空用返內建官方雙主節點；如果想用其他社群鏡像或者自建服務端，填入 https:// 開頭嘅根網址就得（失敗會自動退返預設節點）。
+  sponsor_block_server_url_placeholder: 留空用預設節點（例如 https://bsb.mugendaimewtype.com）
 
   enable_video_preview: 使用影片預覽功能（若然得嘅話）
   enable_video_ctrl_bar_on_video_card: 喺影片卡片上顯示影片控制欄

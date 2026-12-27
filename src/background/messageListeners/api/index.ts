@@ -1,6 +1,7 @@
 import browser from 'webextension-polyfill'
 
 import { apiListenerFactory } from '../../utils'
+import { TABS_MESSAGE } from '../tabs'
 import API_ANIME from './anime'
 import API_AUTH from './auth'
 import API_FAVORITE from './favorite'
@@ -37,8 +38,9 @@ export const API_COLLECTION = {
 
 // Merge all API objects into one
 const FullAPI = Object.assign({}, ...API_COLLECTION)
+const TAB_QUERIES = new Set<string>(Object.values(TABS_MESSAGE))
 // Create a message listener for each API
-const handleMessage = apiListenerFactory(FullAPI)
+const handleMessage = apiListenerFactory(FullAPI, TAB_QUERIES)
 
 export function setupApiMsgLstnrs() {
   browser.runtime.onMessage.removeListener(handleMessage)

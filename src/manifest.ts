@@ -60,8 +60,9 @@ export async function getManifest() {
     host_permissions: [
       '*://*.bilibili.com/*',
       '*://*.hdslb.com/*',
-      // BilibiliSponsorBlock 社区数据库(视频内推广分段)
-      'https://bsbsb.top/*',
+      // Re:BilibiliSponsorBlock 社区数据库双主节点(视频内推广分段,匿名 GET)
+      'https://bsb.mugendaimewtype.com/*',
+      'https://bsb.prts.cc/*',
     ],
     content_scripts: [
       {

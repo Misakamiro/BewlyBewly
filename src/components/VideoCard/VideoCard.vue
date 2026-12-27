@@ -12,6 +12,7 @@ import api from '~/utils/api'
 import { getTvSign, TVAppKey } from '~/utils/authProvider'
 import { calcCurrentTime, calcTimeSince, numFormatter } from '~/utils/dataFormatter'
 import { getCSRF, removeHttpFromUrl } from '~/utils/main'
+import { extractPreviewCandidates, isPreviewUrlExpired } from '~/utils/videoPreview'
 
 import Tooltip from '../Tooltip.vue'
 import type { Video } from './types'
@@ -72,38 +73,154 @@ const videoUrl = computed(() => {
 
 const isInWatchLater = ref<boolean>(false)
 const isHover = ref<boolean>(false)
-const mouseEnterTimeOut = ref()
-const mouseLeaveTimeOut = ref()
-const previewVideoUrl = ref<string>('')
+const mouseEnterTimeOut = ref<ReturnType<typeof setTimeout> | undefined>()
+const mouseLeaveTimeOut = ref<ReturnType<typeof setTimeout> | undefined>()
+const previewCandidates = ref<string[]>([])
+const previewCandidateIndex = ref<number>(0)
+const isPreviewReady = ref<boolean>(false)
+const previewFailed = ref<boolean>(false)
 const contentVisibility = ref<'auto' | 'visible'>('auto')
 const videoElement = ref<HTMLVideoElement | null>(null)
+const PREVIEW_STALL_TIMEOUT_MS = 4000
+let previewLoadTimer: ReturnType<typeof setTimeout> | null = null
+let previewFetchToken = 0
+
+const currentPreviewUrl = computed(() => previewCandidates.value[previewCandidateIndex.value] || '')
+
+function clearPreviewLoadTimer() {
+  if (previewLoadTimer) {
+    clearTimeout(previewLoadTimer)
+    previewLoadTimer = null
+  }
+}
+
+function resetPreviewState() {
+  previewFetchToken++
+  clearPreviewLoadTimer()
+  previewCandidates.value = []
+  previewCandidateIndex.value = 0
+  isPreviewReady.value = false
+  previewFailed.value = false
+}
+
+function startPreviewWatchdog() {
+  clearPreviewLoadTimer()
+  if (!isHover.value || !currentPreviewUrl.value)
+    return
+  previewLoadTimer = setTimeout(() => {
+    previewLoadTimer = null
+    if (!isHover.value || isPreviewReady.value)
+      return
+    const el = videoElement.value
+    if (el && el.readyState >= 2 && el.videoWidth > 0) {
+      isPreviewReady.value = true
+      return
+    }
+    advancePreviewCandidate()
+  }, PREVIEW_STALL_TIMEOUT_MS)
+}
+
+function advancePreviewCandidate() {
+  clearPreviewLoadTimer()
+  isPreviewReady.value = false
+  if (previewCandidateIndex.value + 1 < previewCandidates.value.length) {
+    previewCandidateIndex.value += 1
+    startPreviewWatchdog()
+    return
+  }
+  // 所有候选 CDN 均失败:撤下 <video> 保持显示封面,并清空缓存以便下次悬停重新获取链接
+  previewFailed.value = true
+  previewCandidates.value = []
+  previewCandidateIndex.value = 0
+}
+
+function handlePreviewReady() {
+  clearPreviewLoadTimer()
+  isPreviewReady.value = true
+}
+
+function handlePreviewError() {
+  if (!isHover.value)
+    return
+  advancePreviewCandidate()
+}
+
+watch(
+  () => [props.video?.bvid, props.video?.id],
+  () => {
+    resetPreviewState()
+  },
+)
+
+onBeforeUnmount(() => {
+  clearTimeout(mouseEnterTimeOut.value)
+  clearTimeout(mouseLeaveTimeOut.value)
+  clearPreviewLoadTimer()
+})
 
 watch(() => isHover.value, async (newValue) => {
-  if (!props.video || !newValue)
+  if (!newValue) {
+    clearPreviewLoadTimer()
+    isPreviewReady.value = false
+    previewFailed.value = false
+    return
+  }
+  if (!props.video || !props.showPreview || !settings.value.enableVideoPreview)
+    return
+  if (!props.video.aid && !props.video.bvid)
     return
 
-  if (props.showPreview && settings.value.enableVideoPreview
-    && !previewVideoUrl.value && (props.video.aid || props.video.bvid)) {
-    let cid = props.video.cid
-    if (!cid) {
-      try {
-        const res: VideoInfo = await api.video.getVideoInfo({
-          bvid: props.video.bvid,
-        })
-        if (res.code === 0)
-          cid = res.data.cid
-      }
-      catch {
+  if (previewCandidates.value.length > 0 && !isPreviewUrlExpired(previewCandidates.value[0])) {
+    previewCandidateIndex.value = 0
+    previewFailed.value = false
+    isPreviewReady.value = false
+    startPreviewWatchdog()
+    return
+  }
 
-      }
+  const token = ++previewFetchToken
+  previewCandidates.value = []
+  previewCandidateIndex.value = 0
+  previewFailed.value = false
+  isPreviewReady.value = false
+
+  let cid = props.video.cid
+  if (!cid) {
+    try {
+      const res: VideoInfo | undefined = await api.video.getVideoInfo(
+        props.video.bvid
+          ? { bvid: props.video.bvid, aid: undefined }
+          : { aid: String(props.video.id), bvid: undefined },
+      )
+      if (token !== previewFetchToken || !isHover.value)
+        return
+      if (res?.code === 0)
+        cid = res.data?.cid
     }
-    api.video.getVideoPreview({
-      bvid: props.video.bvid,
-      cid,
-    }).then((res: VideoPreviewResult) => {
-      if (res.code === 0)
-        previewVideoUrl.value = res.data.durl[0].url
-    })
+    catch {
+      return
+    }
+  }
+  if (!cid)
+    return
+
+  try {
+    const res: VideoPreviewResult | undefined = await api.video.getVideoPreview(
+      props.video.bvid
+        ? { bvid: props.video.bvid, cid }
+        : { bvid: undefined, aid: props.video.id, cid },
+    )
+    if (token !== previewFetchToken || !isHover.value)
+      return
+    const candidates = extractPreviewCandidates(res)
+    if (candidates.length > 0) {
+      previewCandidates.value = candidates
+      previewCandidateIndex.value = 0
+      startPreviewWatchdog()
+    }
+  }
+  catch {
+    // 拉取失败保持显示封面,不切黑屏
   }
 })
 
@@ -142,16 +259,16 @@ function handleMouseEnter() {
 
   // fix #789
   contentVisibility.value = 'visible'
+  clearTimeout(mouseEnterTimeOut.value)
+  clearTimeout(mouseLeaveTimeOut.value)
   if (settings.value.hoverVideoCardDelayed) {
     mouseEnterTimeOut.value = setTimeout(() => {
       isHover.value = true
-      clearTimeout(mouseLeaveTimeOut.value)
     }, 1200)
   }
   else {
     mouseEnterTimeOut.value = setTimeout(() => {
       isHover.value = true
-      clearTimeout(mouseLeaveTimeOut.value)
     }, 500)
   }
 }
@@ -300,16 +417,19 @@ provide('getVideoType', () => props.type!)
             <!-- Video preview -->
             <Transition v-if="!removed && showPreview && settings.enableVideoPreview" name="fade">
               <video
-                v-if="previewVideoUrl && isHover"
+                v-if="currentPreviewUrl && isHover && !previewFailed"
                 ref="videoElement"
-                autoplay muted
+                :src="currentPreviewUrl"
+                autoplay muted playsinline
                 :controls="settings.enableVideoCtrlBarOnVideoCard"
+                :class="isPreviewReady ? 'opacity-100 bg-black' : 'opacity-0'"
                 :style="{ pointerEvents: settings.enableVideoCtrlBarOnVideoCard ? 'auto' : 'none' }"
-                pos="absolute top-0 left-0" w-full aspect-video rounded="$bew-radius" bg-black
-                @mouseenter="handleMouseEnter"
-              >
-                <source :src="previewVideoUrl" type="video/mp4">
-              </video>
+                pos="absolute top-0 left-0" w-full aspect-video rounded="$bew-radius"
+                transition-opacity duration-200
+                @loadeddata="handlePreviewReady"
+                @playing="handlePreviewReady"
+                @error="handlePreviewError"
+              />
             </Transition>
 
             <!-- Ranking Number -->

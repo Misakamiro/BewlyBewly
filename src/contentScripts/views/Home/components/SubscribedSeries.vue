@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import type { Ref } from 'vue'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -36,7 +37,23 @@ const containerRef = ref<HTMLElement>() as Ref<HTMLElement>
 const offset = ref<string>('')
 const noMoreContent = ref<boolean>(false)
 const noMoreContentWarning = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
 const { handleReachBottom, handlePageRefresh, haveScrollbar } = useBewlyApp()
+
+let lastWakeRetryAt = 0
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden' || isLoading.value || needToLoginFirst.value)
+    return
+  if (videoList.value.some(v => v.item) || !loadFailed.value)
+    return
+  const now = Date.now()
+  if (now - lastWakeRetryAt < 3000)
+    return
+  lastWakeRetryAt = now
+  initData()
+}
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
 
 onMounted(() => {
   initData()
@@ -52,6 +69,7 @@ async function initData() {
   videoList.value.length = 0
   noMoreContent.value = false
   noMoreContentWarning.value = false
+  loadFailed.value = false
 
   await getData()
 }
@@ -105,13 +123,18 @@ async function getFollowedUsersVideos() {
     let lastVideoListLength = videoList.value.length
     videoList.value.push(...pendingVideos)
 
-    const response: MomentResult = await api.moment.getMoments(
+    const response: MomentResult | undefined = await api.moment.getMoments(
       offset.value
         // 翻页:用响应返回的 offset 原样续传(19 位字符串,Number() 会丢精度)
         ? { type: 'pgc', offset: offset.value }
         // 首屏:必须带 page。offset=0 + 空 update_baseline 会被风控拒绝(4101133)
         : { type: 'pgc', page: 1 },
     )
+
+    if (!response) {
+      loadFailed.value = true
+      return
+    }
 
     if (response.code === -101) {
       noMoreContent.value = true
@@ -147,7 +170,12 @@ async function getFollowedUsersVideos() {
     }
     else {
       // 非 0 码的可诊断日志由后台代理统一记录(见 background/utils.ts doRequest)
+      loadFailed.value = true
     }
+  }
+  catch (error) {
+    console.warn('[BewlyBewly] 加载订阅剧集失败:', error)
+    loadFailed.value = true
   }
   finally {
     videoList.value = videoList.value.filter(video => video.item)

@@ -54,4 +54,21 @@ describe('useDrawerIframeLifecycle', () => {
     open()
     expect(loadRound.value).toBe(1)
   })
+
+  it('advances the load round on reload so long-idle open drawers or manual refresh recreate the iframe', () => {
+    const { iframeMounted, loadRound, open, reload } = useDrawerIframeLifecycle()
+
+    // 未打开时 reload 等同于 open
+    reload()
+    expect(iframeMounted.value).toBe(true)
+    expect(loadRound.value).toBe(1)
+
+    // 已打开时 reload 强制递增轮次(配合 :key="loadRound" 重建文档)
+    reload()
+    expect(iframeMounted.value).toBe(true)
+    expect(loadRound.value).toBe(2)
+
+    open()
+    expect(loadRound.value).toBe(2)
+  })
 })

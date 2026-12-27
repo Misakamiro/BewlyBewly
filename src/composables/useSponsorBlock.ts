@@ -194,10 +194,13 @@ export function setupSponsorBlock() {
       console.debug('[BewlySponsor] video info failed', String(error).slice(0, 120))
     }
 
-    // BSB 查询:无分段(404)或异常一律按"无分段"处理
+    // BSB 查询:无分段(404/[])或异常一律按"无分段"处理
     let segments: SponsorSegment[] = []
     try {
-      const res = await api.sponsorBlock.getSponsorSegments({ videoID: bvid })
+      const res = await api.sponsorBlock.getSponsorSegments({
+        videoID: bvid,
+        serverUrl: settings.value.sponsorBlockServerUrl,
+      })
       if (token !== setupToken)
         return
       segments = filterSponsorSegments(res, cid, pageCount)
@@ -225,6 +228,15 @@ export function setupSponsorBlock() {
         setup()
       else
         teardown()
+    },
+  )
+
+  // 修改自定义服务器地址时防抖重查(避免逐字输入高频发请求)
+  watch(
+    () => settings.value.sponsorBlockServerUrl,
+    () => {
+      if (isActive())
+        scheduleSetup()
     },
   )
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import type { Ref } from 'vue'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -35,7 +36,23 @@ const needToLoginFirst = ref<boolean>(false)
 const containerRef = ref<HTMLElement>() as Ref<HTMLElement>
 const page = ref<number>(1)
 const noMoreContent = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
 const { handleReachBottom, handlePageRefresh, haveScrollbar } = useBewlyApp()
+
+let lastWakeRetryAt = 0
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden' || isLoading.value || needToLoginFirst.value)
+    return
+  if (videoList.value.some(v => v.item) || !loadFailed.value)
+    return
+  const now = Date.now()
+  if (now - lastWakeRetryAt < 3000)
+    return
+  lastWakeRetryAt = now
+  initData()
+}
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
 
 onMounted(() => {
   initData()
@@ -67,6 +84,7 @@ async function initData() {
   page.value = 1
   videoList.value.length = 0
   noMoreContent.value = false
+  loadFailed.value = false
 
   await getData()
 }
@@ -103,10 +121,15 @@ async function getFollowedUsersVideos() {
     let lastVideoListLength = videoList.value.length
     videoList.value.push(...pendingVideos)
 
-    const response: FollowingLiveResult = await api.live.getFollowingLiveList({
+    const response: FollowingLiveResult | undefined = await api.live.getFollowingLiveList({
       page: page.value,
       page_size: 9,
     })
+
+    if (!response) {
+      loadFailed.value = true
+      return
+    }
 
     if (response.code === -101) {
       noMoreContent.value = true
@@ -146,6 +169,13 @@ async function getFollowedUsersVideos() {
     else if (response.code === -101) {
       needToLoginFirst.value = true
     }
+    else {
+      loadFailed.value = true
+    }
+  }
+  catch (error) {
+    console.warn('[BewlyBewly] 加载关注直播列表失败:', error)
+    loadFailed.value = true
   }
   finally {
     videoList.value = videoList.value.filter(video => video.item)
@@ -196,8 +226,12 @@ defineExpose({ initData })
       />
     </div>
 
-    <!-- no more content -->
-    <Empty v-if="noMoreContent && !needToLoginFirst" class="pb-4" :description="$t('common.no_more_content')" />
+    <!-- load failed / no more content -->
+    <Empty v-if="(loadFailed || noMoreContent) && !isLoading && !needToLoginFirst" class="pb-4" :description="$t('common.no_more_content')">
+      <Button v-if="videoList.length === 0" type="primary" @click="initData()">
+        {{ $t('common.operation.refresh') }}
+      </Button>
+    </Empty>
   </div>
 </template>
 

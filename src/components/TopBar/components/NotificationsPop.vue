@@ -9,35 +9,43 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const unreadCounts = reactive({
+  replys: 0,
+  mentions: 0,
+  likes: 0,
+  messages: 0,
+  chats: 0,
+})
+
 const list = computed((): { name: string, url: string, unreadCount: number, icon: string }[] => [
   {
     name: t('topbar.noti_dropdown.replys'),
     url: 'https://message.bilibili.com/#/reply',
-    unreadCount: 0,
+    unreadCount: unreadCounts.replys,
     icon: 'i-solar:reply-2-bold-duotone',
   },
   {
     name: t('topbar.noti_dropdown.mentions'),
     url: 'https://message.bilibili.com/#/at',
-    unreadCount: 0,
+    unreadCount: unreadCounts.mentions,
     icon: 'i-solar:mention-circle-bold-duotone',
   },
   {
     name: t('topbar.noti_dropdown.likes'),
     url: 'https://message.bilibili.com/#/love',
-    unreadCount: 0,
+    unreadCount: unreadCounts.likes,
     icon: 'i-solar:like-bold-duotone',
   },
   {
     name: t('topbar.noti_dropdown.messages'),
     url: 'https://message.bilibili.com/#/system',
-    unreadCount: 0,
+    unreadCount: unreadCounts.messages,
     icon: 'i-solar:chat-line-bold-duotone',
   },
   {
     name: t('topbar.noti_dropdown.chats'),
     url: 'https://message.bilibili.com/#/whisper',
-    unreadCount: 0,
+    unreadCount: unreadCounts.chats,
     icon: 'i-solar:chat-round-bold-duotone',
   },
 ])
@@ -48,28 +56,25 @@ onMounted(() => {
 
 function getUnreadMessageCount() {
   api.notification.getUnreadMsg().then((res) => {
-    if (res.code === 0) {
+    if (res?.code === 0 && res.data) {
       const resData = res.data
 
-      list.value[0].unreadCount = resData.recv_reply
-      list.value[1].unreadCount = resData.at
-      list.value[2].unreadCount = resData.recv_like
-      list.value[3].unreadCount = resData.sys_msg
+      unreadCounts.replys = resData.recv_reply ?? 0
+      unreadCounts.mentions = resData.at ?? 0
+      unreadCounts.likes = resData.recv_like ?? 0
+      unreadCounts.messages = resData.sys_msg ?? 0
     }
   }).catch(() => {
-    list.value[0].unreadCount = 0
-    list.value[1].unreadCount = 0
-    list.value[2].unreadCount = 0
-    list.value[3].unreadCount = 0
+    // 保留现有计数,避免瞬态唤醒失败覆盖状态
   })
 
   api.notification.getUnreadDm().then((res) => {
-    if (res.code === 0) {
+    if (res?.code === 0 && res.data) {
       const resData = res.data
-      list.value[4].unreadCount = resData.follow_unread
+      unreadCounts.chats = resData.follow_unread ?? 0
     }
   }).catch(() => {
-    list.value[4].unreadCount = 0
+    // 保留现有计数
   })
 }
 

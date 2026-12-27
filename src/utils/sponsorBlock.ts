@@ -45,6 +45,9 @@ export function filterSponsorSegments(
     const s = raw as SponsorSegment
     if (!SPONSOR_CATEGORIES.includes(s.category))
       return false
+    // 仅处理 skip 类型分段;排除 full(全片标签)、mute(静音)、poi(高光点) 等非跳过类型
+    if (s.actionType !== 'skip')
+      return false
     if (!Array.isArray(s.segment) || s.segment.length !== 2)
       return false
     const [start, end] = s.segment

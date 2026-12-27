@@ -150,6 +150,8 @@ describe('bilibili host url gate', () => {
   })
 
   it('rejects lookalike and third-party hosts (credential header must never attach)', () => {
+    expect(isBilibiliHostUrl('https://bsb.mugendaimewtype.com/api/skipSegments')).toBe(false)
+    expect(isBilibiliHostUrl('https://bsb.prts.cc/api/skipSegments')).toBe(false)
     expect(isBilibiliHostUrl('https://bsbsb.top/api/skipSegments')).toBe(false)
     expect(isBilibiliHostUrl('https://evilbilibili.com/')).toBe(false)
     expect(isBilibiliHostUrl('https://bilibili.com.evil.com/')).toBe(false)

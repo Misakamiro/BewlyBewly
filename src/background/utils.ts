@@ -7,7 +7,13 @@ import browser from 'webextension-polyfill'
 
 type FetchAfterHandler = ((data: Response) => Promise<any>) | ((data: any) => any)
 
-function toJsonHandler(data: Response): Promise<any> {
+async function toJsonHandler(data: Response): Promise<any> {
+  if (!data.ok) {
+    const contentType = data.headers?.get?.('content-type') || ''
+    if (contentType.includes('application/json'))
+      return data.json()
+    throw new Error(`HTTP ${data.status}${data.statusText ? ` ${data.statusText}` : ''}`)
+  }
   return data.json()
 }
 function toData(data: Promise<any>): Promise<any> {
@@ -177,20 +183,24 @@ export function isTrustedMessageSender(sender?: Browser.Runtime.MessageSender): 
 }
 
 // 工厂函数API_LISTENER_FACTORY
-function apiListenerFactory(API_MAP: APIMAP) {
-  return async (message: Message, sender?: Browser.Runtime.MessageSender, sendResponse?: Function) => {
+function apiListenerFactory(API_MAP: APIMAP, ignoredQueries?: ReadonlySet<string>) {
+  return (message: Message, sender?: Browser.Runtime.MessageSender, sendResponse?: Function) => {
+    const contentScriptQuery = message?.contentScriptQuery
+    // 没有 contentScriptQuery 或属于其他后台监听器(如 tabs.ts 的 openLinkInBackground)的消息,
+    // 必须同步返回 undefined(不能是 async 返回 Promise<undefined>),否则 webextension-polyfill
+    // 会判定本监听器已接管该消息并抢先回包,同时刷出误报日志。
+    if (!contentScriptQuery || ignoredQueries?.has(contentScriptQuery))
+      return undefined
+
     if (!isTrustedMessageSender(sender)) {
       console.error(`Rejected message from untrusted sender: ${sender?.url ?? 'unknown'}`)
-      return
+      return undefined
     }
-    const contentScriptQuery = message.contentScriptQuery
-    // 没有 contentScriptQuery 的消息不是发给 API 代理的:tabs.ts 的监听器挂在同一个
-    // runtime.onMessage 上,"在后台打开链接"的消息同样会打到这里,静默忽略即可。
-    // 只有"带了查询名但查不到"才是真异常,需要报错。
-    if (!contentScriptQuery)
-      return
-    if (!API_MAP[contentScriptQuery])
-      return console.error(`Cannot find this contentScriptQuery: ${contentScriptQuery}`)
+
+    if (!API_MAP[contentScriptQuery]) {
+      console.error(`Cannot find this contentScriptQuery: ${contentScriptQuery}`)
+      return undefined
+    }
     if (API_MAP[contentScriptQuery] instanceof Function)
       return (API_MAP[contentScriptQuery] as APIFunction)(message, sender, sendResponse)
 
@@ -199,8 +209,8 @@ function apiListenerFactory(API_MAP: APIMAP) {
     // eslint-disable-next-line node/prefer-global/process
     if (process.env.FIREFOX && sender && sender.tab && sender.tab.cookieStoreId
       && isBilibiliHostUrl(api.url)) {
-      const cookies = await getFirefoxContainerCookies(sender.tab.cookieStoreId)
-      return doRequest(message, api, sendResponse, cookies)
+      return getFirefoxContainerCookies(sender.tab.cookieStoreId)
+        .then(cookies => doRequest(message, api, sendResponse, cookies))
     }
 
     return doRequest(message, api, sendResponse)

@@ -28,5 +28,13 @@ export function useDrawerIframeLifecycle() {
     iframeMounted.value = false
   }
 
-  return { iframeMounted, loadRound, open, close }
+  function reload() {
+    if (!iframeMounted.value) {
+      open()
+      return
+    }
+    loadRound.value += 1
+  }
+
+  return { iframeMounted, loadRound, open, close, reload }
 }

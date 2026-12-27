@@ -25,6 +25,7 @@ export interface Settings {
   // Video page sponsor segments (BilibiliSponsorBlock)
   enableSponsorBlockMark: boolean
   enableSponsorBlockAutoSkip: boolean
+  sponsorBlockServerUrl: string
 
   // Link Opening Behavior
   videoCardLinkOpenMode: 'drawer' | 'newTab' | 'currentTab'
@@ -142,6 +143,7 @@ export const originalSettings: Settings = {
 
   enableSponsorBlockMark: false,
   enableSponsorBlockAutoSkip: false,
+  sponsorBlockServerUrl: '',
   enableVideoCtrlBarOnVideoCard: false,
   hoverVideoCardDelayed: false,
 

@@ -66,9 +66,12 @@ describe('filterSponsorSegments', () => {
     expect(out[0].UUID).toBe('uuid-1')
   })
 
-  it('drops other categories and malformed ranges', () => {
+  it('drops other categories, non-skip actionTypes, and malformed ranges', () => {
     const out = filterSponsorSegments([
       { ...validSegment, category: 'interaction' },
+      { ...validSegment, actionType: 'mute' },
+      { ...validSegment, actionType: 'full' },
+      { ...validSegment, actionType: 'poi' },
       { ...validSegment, segment: [90, 30] },
       { ...validSegment, segment: [-5, 10] },
       { ...validSegment, segment: [10] },

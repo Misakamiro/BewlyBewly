@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -68,10 +69,27 @@ const rankingTypes = computed((): RankingType[] => {
 })
 
 const isLoading = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
 const activatedRankingType = ref<RankingType>({ ...rankingTypes.value[0] })
 const videoList = reactive<RankingVideoItem[]>([])
 const PgcList = reactive<RankingPgcItem[]>([])
 const shouldMoveAsideUp = ref<boolean>(false)
+
+let lastWakeRetryAt = 0
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden' || isLoading.value || !loadFailed.value)
+    return
+  const isEmpty = 'seasonType' in activatedRankingType.value ? PgcList.length === 0 : videoList.length === 0
+  if (!isEmpty)
+    return
+  const now = Date.now()
+  if (now - lastWakeRetryAt < 3000)
+    return
+  lastWakeRetryAt = now
+  initData()
+}
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
 
 watch(() => activatedRankingType.value.id, () => {
   handleBackToTop(settings.value.useSearchPageModeOnHomePage ? 510 : 0)
@@ -112,6 +130,7 @@ function initPageAction() {
 }
 
 function initData() {
+  loadFailed.value = false
   videoList.length = 0
   PgcList.length = 0
   getData()
@@ -130,16 +149,23 @@ function getData() {
 
 function getRankingVideos() {
   videoList.length = 0
+  loadFailed.value = false
   emit('beforeLoading')
   isLoading.value = true
   api.ranking.getRankingVideos({
     rid: activatedRankingType.value.rid,
     type: 'type' in activatedRankingType.value ? activatedRankingType.value.type : 'all',
-  }).then((response: RankingResult) => {
-    if (response.code === 0) {
+  }).then((response: RankingResult | undefined) => {
+    if (response?.code === 0) {
       const { list } = response.data
       Object.assign(videoList, list)
     }
+    else {
+      loadFailed.value = true
+    }
+  }).catch((error) => {
+    console.warn('[BewlyBewly] 加载排行榜视频失败:', error)
+    loadFailed.value = true
   }).finally(() => {
     isLoading.value = false
     emit('afterLoading')
@@ -148,12 +174,18 @@ function getRankingVideos() {
 
 function getRankingPgc() {
   PgcList.length = 0
+  loadFailed.value = false
   isLoading.value = true
   api.ranking.getRankingPgc({
     season_type: activatedRankingType.value.seasonType,
-  }).then((response: RankingPgcResult) => {
-    if (response.code === 0)
+  }).then((response: RankingPgcResult | undefined) => {
+    if (response?.code === 0)
       Object.assign(PgcList, response.data.list)
+    else
+      loadFailed.value = true
+  }).catch((error) => {
+    console.warn('[BewlyBewly] 加载排行榜番剧失败:', error)
+    loadFailed.value = true
   }).finally(() => isLoading.value = false)
 }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onClickOutside, onKeyStroke, useMouseInElement } from '@vueuse/core'
+import { onClickOutside, onKeyStroke, useEventListener, useMouseInElement } from '@vueuse/core'
 import type { Ref, UnwrapNestedRefs } from 'vue'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
@@ -327,16 +327,56 @@ onMounted(() => {
   })
 })
 
+let pollTimer: ReturnType<typeof setInterval> | null = null
+let hiddenSince: number | null = null
+const WAKE_REFRESH_THRESHOLD_MS = 60 * 1000
+
+async function refreshOnWake() {
+  if (document.visibilityState === 'hidden')
+    return
+  if (!userInfo.mid)
+    await getUserInfo()
+  if (isLogin.value) {
+    getUnreadMessageCount()
+    getTopBarNewMomentsCount()
+  }
+}
+
+useEventListener(document, 'visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    hiddenSince = Date.now()
+    return
+  }
+  const hiddenDuration = hiddenSince ? Date.now() - hiddenSince : 0
+  hiddenSince = null
+  if (hiddenDuration >= WAKE_REFRESH_THRESHOLD_MS || !userInfo.mid)
+    refreshOnWake()
+})
+
+useEventListener(window, 'online', () => {
+  refreshOnWake()
+})
+
 onUnmounted(() => {
   window.removeEventListener('scroll', handleScroll)
   emitter.off(OVERLAY_SCROLL_BAR_SCROLL)
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
+  }
 })
 
 async function initData() {
   await getUserInfo()
 
   // automatically update notifications and moments count
-  setInterval(() => {
+  if (pollTimer)
+    clearInterval(pollTimer)
+  pollTimer = setInterval(() => {
+    if (document.visibilityState === 'hidden')
+      return
+    if (!userInfo.mid)
+      getUserInfo()
     getUnreadMessageCount()
     getTopBarNewMomentsCount()
   }, updateInterval)
@@ -369,7 +409,10 @@ async function getUserInfo() {
   try {
     const res = await api.user.getUserInfo()
 
-    if (res.code === 0) {
+    if (!res)
+      return
+
+    if (res.code === 0 && res.data) {
       isLogin.value = true
       Object.assign(userInfo, res.data)
     }
@@ -379,8 +422,10 @@ async function getUserInfo() {
     }
   }
   catch (error) {
-    isLogin.value = false
-    console.error(error)
+    // 瞬态网络/休眠唤醒失败不能误判为未登录(否则通知铃铛和消息轮询会永久消失)
+    if (!getUserID())
+      isLogin.value = false
+    console.warn('[BewlyBewly] 获取用户信息失败:', error)
   }
 }
 
@@ -396,11 +441,12 @@ async function getUnreadMessageCount() {
     return
 
   let result = 0
+  let hasValidResponse = false
 
   try {
-    let res
-    res = await api.notification.getUnreadMsg()
-    if (res.code === 0) {
+    const res = await api.notification.getUnreadMsg()
+    if (res?.code === 0 && res.data) {
+      hasValidResponse = true
       Object.assign(unReadMessage, res.data)
       Object.entries(unReadMessage).forEach(([key, value]) => {
         if (key !== 'up' && key !== 'recv_reply' && key !== 'recv_like') {
@@ -409,20 +455,26 @@ async function getUnreadMessageCount() {
         }
       })
     }
+  }
+  catch (error) {
+    console.warn('[BewlyBewly] 获取未读通知数失败:', error)
+  }
 
-    res = await api.notification.getUnreadDm()
-    if (res.code === 0) {
+  try {
+    const res = await api.notification.getUnreadDm()
+    if (res?.code === 0 && res.data) {
+      hasValidResponse = true
       Object.assign(unReadDm, res.data)
       if (typeof unReadDm.follow_unread === 'number')
         result += unReadDm.follow_unread
     }
   }
   catch (error) {
-    console.error(error)
+    console.warn('[BewlyBewly] 获取未读私信数失败:', error)
   }
-  finally {
+
+  if (hasValidResponse)
     unReadMessageCount.value = result
-  }
 }
 
 const notificationsDrawerUrl = ref<string>('https://message.bilibili.com/')
@@ -441,17 +493,13 @@ async function getTopBarNewMomentsCount() {
   if (!isLogin.value)
     return
 
-  let result = 0
-
   try {
     const res = await api.moment.getTopBarNewMomentsCount()
-    if (res.code === 0) {
-      if (typeof res.data.update_info.item.count === 'number')
-        result = res.data.update_info.item.count
-    }
+    if (res?.code === 0 && typeof res.data?.update_info?.item?.count === 'number')
+      newMomentsCount.value = res.data.update_info.item.count
   }
-  finally {
-    newMomentsCount.value = result
+  catch (error) {
+    console.warn('[BewlyBewly] 获取新动态数失败:', error)
   }
 }
 // #endregion

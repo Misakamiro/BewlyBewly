@@ -185,6 +185,19 @@ watch(() => settings.value.language, (newValue) => {
       <SettingsItem :title="$t('settings.enable_sponsor_block_auto_skip')" :desc="$t('settings.enable_sponsor_block_auto_skip_desc')">
         <Radio v-model="settings.enableSponsorBlockAutoSkip" />
       </SettingsItem>
+      <SettingsItem
+        v-if="settings.enableSponsorBlockMark || settings.enableSponsorBlockAutoSkip"
+        :title="$t('settings.sponsor_block_server_url')"
+        :desc="$t('settings.sponsor_block_server_url_desc')"
+      >
+        <template #bottom>
+          <Input
+            v-model="settings.sponsorBlockServerUrl"
+            :placeholder="$t('settings.sponsor_block_server_url_placeholder')"
+            @keydown.stop.passive="() => {}"
+          />
+        </template>
+      </SettingsItem>
     </SettingsItemGroup>
 
     <SettingsItemGroup :title="$t('settings.group_video_card')">

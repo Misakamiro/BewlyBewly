@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useEventListener } from '@vueuse/core'
 import type { Ref } from 'vue'
 
 import type { Author } from '~/components/VideoCard/types'
@@ -50,7 +51,23 @@ const needToLoginFirst = ref<boolean>(false)
 const containerRef = ref<HTMLElement>() as Ref<HTMLElement>
 const offset = ref<string>('')
 const noMoreContent = ref<boolean>(false)
+const loadFailed = ref<boolean>(false)
 const { handleReachBottom, handlePageRefresh, haveScrollbar } = useBewlyApp()
+
+let lastWakeRetryAt = 0
+function tryAutoRecoverOnWake() {
+  if (document.visibilityState === 'hidden' || isLoading.value || needToLoginFirst.value)
+    return
+  if (videoList.value.some(v => v.item) || !loadFailed.value)
+    return
+  const now = Date.now()
+  if (now - lastWakeRetryAt < 3000)
+    return
+  lastWakeRetryAt = now
+  initData()
+}
+useEventListener(document, 'visibilitychange', tryAutoRecoverOnWake)
+useEventListener(window, 'online', tryAutoRecoverOnWake)
 
 onMounted(() => {
   initData()
@@ -84,6 +101,7 @@ async function initData() {
   livePage.value = 1
   videoList.value.length = 0
   noMoreContent.value = false
+  loadFailed.value = false
 
   if (settings.value.followingTabShowLivestreamingVideos)
     getLiveVideoList()
@@ -107,10 +125,13 @@ async function getData() {
 async function getLiveVideoList() {
   let lastLiveVideoListLength = liveVideoList.value.length
   try {
-    const response: FollowingLiveResult = await api.live.getFollowingLiveList({
+    const response: FollowingLiveResult | undefined = await api.live.getFollowingLiveList({
       page: livePage.value,
       page_size: 9,
     })
+
+    if (!response)
+      return
 
     if (response.code === -101) {
       noMoreContent.value = true
@@ -146,6 +167,9 @@ async function getLiveVideoList() {
       }
     }
   }
+  catch (error) {
+    console.warn('[BewlyBewly] 加载关注直播失败:', error)
+  }
   finally {
     // 當直播列表結果大於9時（9是返回的列表數量）且如果最后一支影片還是正在直播，則繼續獲取
     if (liveVideoList.value.length > 9 && liveVideoList.value[liveVideoList.value.length - 1]?.item?.live_status === 1) {
@@ -177,7 +201,7 @@ async function getFollowedUsersVideos() {
     let lastVideoListLength = videoList.value.length
     videoList.value.push(...pendingVideos)
 
-    const response: MomentResult = await api.moment.getMoments(
+    const response: MomentResult | undefined = await api.moment.getMoments(
       offset.value
         // 翻页:用响应返回的 offset 原样续传。它是 19 位字符串,
         // 之前的 Number() 转换会丢精度(超出 JS 安全整数范围),导致续页参数被篡改
@@ -185,6 +209,11 @@ async function getFollowedUsersVideos() {
         // 首屏:必须带 page。offset=0 + 空 update_baseline 会被风控拒绝(4101133)
         : { type: 'video', page: 1 },
     )
+
+    if (!response) {
+      loadFailed.value = true
+      return
+    }
 
     if (response.code === -101) {
       noMoreContent.value = true
@@ -251,7 +280,12 @@ async function getFollowedUsersVideos() {
     }
     else {
       // 非 0 码的可诊断日志由后台代理统一记录(见 background/utils.ts doRequest)
+      loadFailed.value = true
     }
+  }
+  catch (error) {
+    console.warn('[BewlyBewly] 加载正在关注视频失败:', error)
+    loadFailed.value = true
   }
   finally {
     videoList.value = videoList.value.filter(video => video.item)
@@ -329,8 +363,12 @@ defineExpose({ initData })
       />
     </div>
 
-    <!-- no more content -->
-    <Empty v-if="noMoreContent && !needToLoginFirst" class="pb-4" :description="$t('common.no_more_content')" />
+    <!-- load failed / no more content -->
+    <Empty v-if="(loadFailed || noMoreContent) && !isLoading && !needToLoginFirst" class="pb-4" :description="$t('common.no_more_content')">
+      <Button v-if="videoList.length === 0" type="primary" @click="initData()">
+        {{ $t('common.operation.refresh') }}
+      </Button>
+    </Empty>
   </div>
 </template>
 

@@ -155,10 +155,15 @@ settings:
   enable_sponsor_block_mark: Mark promotion segments on the progress bar
   enable_sponsor_block_mark_desc: >
     Mark sponsor/self-promotion segments on the video progress bar. Segment data comes from the
-    BilibiliSponsorBlock community database (bsbsb.top). Works on video pages and videos opened in the drawer.
+    Re:BilibiliSponsorBlock community database (built-in failover across bsb.mugendaimewtype.com and bsb.prts.cc).
+    Works on video pages and videos opened in the drawer.
   enable_sponsor_block_auto_skip: Auto skip promotion segments
   enable_sponsor_block_auto_skip_desc: >
     Automatically seek to the end of a promotion segment when playback reaches it, with a notice.
+  sponsor_block_server_url: Custom data server
+  sponsor_block_server_url_desc: >
+    Leave blank to use the built-in primary servers; enter an https:// root URL to prefer a community mirror or self-hosted server (falls back automatically on failure).
+  sponsor_block_server_url_placeholder: Leave empty for default servers (e.g. https://bsb.mugendaimewtype.com)
 
   enable_video_preview: Enable video preview feature (if possible)
   enable_video_ctrl_bar_on_video_card: Display the video control bar on the video card

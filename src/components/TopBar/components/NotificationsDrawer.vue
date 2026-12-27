@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onKeyStroke } from '@vueuse/core'
+import { onKeyStroke, useEventListener } from '@vueuse/core'
 
 import { useBewlyApp } from '~/composables/useAppProvider'
 import { useDrawerIframeLifecycle } from '~/composables/useDrawerIframeLifecycle'
@@ -20,12 +20,37 @@ const { mainAppRef } = useBewlyApp()
 const show = ref(false)
 const iframeRef = ref<HTMLIFrameElement | null>(null)
 const currentUrl = ref<string>(props.url || 'https://message.bilibili.com/')
+const beforeUrl = ref<string>('')
 // iframe 何时挂载由 useDrawerIframeLifecycle 管理(关闭即卸载,下次打开重新加载新文档)。
 // 抽屉本身被 TopBar 的 <KeepAlive> 缓存,组件不会卸载;若 iframe 用 v-show 常驻,
 // message.bilibili.com 的文档就会一直活到标签页结束,开久后其内部会话/连接失效,
 // 再打开就是「加载失败」—— 详见该 composable 的注释与单测。
-const { iframeMounted: showIframe, open: openIframe, close: closeIframe } = useDrawerIframeLifecycle()
+const { iframeMounted: showIframe, loadRound, open: openIframe, close: closeIframe, reload: reloadIframe } = useDrawerIframeLifecycle()
 const delayCloseTimer = ref<NodeJS.Timeout | null>(null)
+const STALE_DRAWER_HIDDEN_MS = 5 * 60 * 1000
+let hiddenSince: number | null = null
+
+useEventListener(document, 'visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    hiddenSince = Date.now()
+    return
+  }
+  const hiddenDuration = hiddenSince ? Date.now() - hiddenSince : 0
+  hiddenSince = null
+  // 抽屉在打开状态下跨越长时间休眠/后台停放时,内部 message.bilibili.com 文档的会话可能已失效,
+  // 切回可见后自动重建 iframe 以恢复消息列表
+  if (show.value && showIframe.value && hiddenDuration >= STALE_DRAWER_HIDDEN_MS)
+    reloadIframe()
+})
+
+watch(() => props.url, (newUrl) => {
+  if (newUrl && newUrl !== beforeUrl.value) {
+    currentUrl.value = newUrl
+    beforeUrl.value = newUrl
+    if (show.value && showIframe.value)
+      reloadIframe()
+  }
+})
 
 onMounted(() => {
   handleOpen()
@@ -35,8 +60,11 @@ onActivated(() => {
   handleOpen()
 })
 
-const beforeUrl = ref<string>('')
 function handleOpen() {
+  if (delayCloseTimer.value) {
+    clearTimeout(delayCloseTimer.value)
+    delayCloseTimer.value = null
+  }
   show.value = true
   if (beforeUrl.value !== props.url) {
     currentUrl.value = props.url
@@ -47,6 +75,10 @@ function handleOpen() {
   nextTick(() => {
     iframeRef.value?.focus()
   })
+}
+
+function handleReload() {
+  reloadIframe()
 }
 
 onBeforeUnmount(() => {
@@ -93,47 +125,44 @@ async function releaseIframeResources() {
 }
 
 function handleOpenInNewTab() {
-  if (iframeRef.value) {
-    try {
-      window.open(iframeRef.value.contentWindow?.location.href.replace(/\/$/, ''), '_blank')
-    }
-    catch {
-      window.open('https://message.bilibili.com/', '_blank')
-    }
-    handleClose()
+  const fallbackUrl = currentUrl.value || 'https://message.bilibili.com/'
+  try {
+    const targetUrl = iframeRef.value?.contentWindow?.location.href.replace(/\/$/, '') || fallbackUrl
+    window.open(targetUrl, '_blank')
   }
+  catch {
+    window.open(fallbackUrl, '_blank')
+  }
+  handleClose()
 }
 
 const isEscPressed = ref<boolean>(false)
 const escPressedTimer = ref<NodeJS.Timeout | null>(null)
 const disableEscPress = ref<boolean>(false)
 
-/**
- * Not working, idk why
- */
-nextTick(() => {
-  onKeyStroke('Escape', (e: KeyboardEvent) => {
-    e.preventDefault()
-    if (settings.value.closeDrawerWithoutPressingEscAgain) {
-      clearTimeout(escPressedTimer.value!)
-      handleClose()
-      return
+onKeyStroke('Escape', (e: KeyboardEvent) => {
+  if (!show.value)
+    return
+  e.preventDefault()
+  if (settings.value.closeDrawerWithoutPressingEscAgain) {
+    clearTimeout(escPressedTimer.value!)
+    handleClose()
+    return
+  }
+  if (disableEscPress.value)
+    return
+  if (isEscPressed.value) {
+    handleClose()
+  }
+  else {
+    isEscPressed.value = true
+    if (escPressedTimer.value) {
+      clearTimeout(escPressedTimer.value)
     }
-    if (disableEscPress.value)
-      return
-    if (isEscPressed.value) {
-      handleClose()
-    }
-    else {
-      isEscPressed.value = true
-      if (escPressedTimer.value) {
-        clearTimeout(escPressedTimer.value)
-      }
-      escPressedTimer.value = setTimeout(() => {
-        isEscPressed.value = false
-      }, 1300)
-    }
-  }, { target: iframeRef.value?.contentWindow })
+    escPressedTimer.value = setTimeout(() => {
+      isEscPressed.value = false
+    }, 1300)
+  }
 })
 
 // const keys = useMagicKeys()
@@ -178,6 +207,20 @@ nextTick(() => {
               {{ $t('topbar.notifications') }}
             </h3>
             <div flex="~ items-center gap-2">
+              <Button
+                style="
+                  --b-button-color: var(--bew-elevated-solid);
+                  --b-button-color-hover: var(--bew-elevated-solid-hover);
+                "
+                pointer-events-auto
+                shadow="!$bew-shadow-1"
+                @click="handleReload"
+              >
+                <template #left>
+                  <i i-mingcute:refresh-2-line />
+                </template>
+                {{ $t('common.operation.refresh') }}
+              </Button>
               <Button
                 style="
                   --b-button-color: var(--bew-elevated-solid);
@@ -235,9 +278,10 @@ nextTick(() => {
           </Transition>
 
           <Transition name="fade">
-            <!-- Iframe: 用 v-if 而非 v-show,关闭即卸载文档(见 showIframe 的说明) -->
+            <!-- Iframe: 用 v-if 而非 v-show,关闭即卸载文档;绑定 :key="loadRound" 支持长休眠/手动强制重建 -->
             <iframe
               v-if="showIframe"
+              :key="loadRound"
               ref="iframeRef"
               :src="currentUrl"
               frameborder="0"

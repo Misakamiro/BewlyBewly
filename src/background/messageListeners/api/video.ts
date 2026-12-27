@@ -98,8 +98,11 @@ const API_VIDEO = {
     afterHandle: AHS.J_D,
   },
   // https://socialsisteryi.github.io/bilibili-API-collect/docs/video/videostream_url.html#%E8%8E%B7%E5%8F%96%E8%A7%86%E9%A2%91%E6%B5%81%E5%9C%B0%E5%9D%80-web%E7%AB%AF
+  // 注意:未带 WBI 签名的 /x/player/wbi/playurl 在扩展后台请求时会大概率触发风控返回
+  // { code: 0, data: { v_voucher: "..." } }(无 durl);且默认易分配不稳定的 PCDN 节点。
+  // 改用 /x/player/playurl + platform=html5:不触发 v_voucher、直接返回 mp4 官方 CDN 节点。
   getVideoPreview: {
-    url: 'https://api.bilibili.com/x/player/wbi/playurl',
+    url: 'https://api.bilibili.com/x/player/playurl',
     _fetch: {
       method: 'get',
     },
@@ -107,7 +110,9 @@ const API_VIDEO = {
       qn: 32,
       fnver: 0,
       fnval: 1,
+      platform: 'html5',
       bvid: '',
+      aid: undefined as number | undefined,
       cid: 0,
     },
     afterHandle: AHS.J_D,
