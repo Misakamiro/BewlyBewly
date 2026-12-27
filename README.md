@@ -37,11 +37,11 @@ Firefox 使用 `corepack pnpm build-firefox`(产物在 `extension-firefox/`)。�
 
 ## ✨ 相对上游新增的功能
 
-### 视频内推广标记与自动跳过(v0.41.8)
+### 视频内推广标记与自动跳过(v0.41.8,v0.41.23 迁移数据源)
 
 - 在播放器进度条上用琥珀色标出 UP 主的恰饭/自推广片段;
 - 可开启自动跳过:播放进入片段时自动跳到段尾并弹出提示;
-- 分段数据来自 [BilibiliSponsorBlock](https://github.com/hanydd/BilibiliSponsorBlock) 社区数据库(bsbsb.top),**匿名 GET、不携带任何 Cookie**;两个开关都关闭时不产生任何请求;
+- 分段数据来自 [Re:BilibiliSponsorBlock](https://github.com/BilibiliSponsorBlock/plugin) 社区数据库(内置 `bsb.mugendaimewtype.com` 与 `bsb.prts.cc` 官方双主节点自动故障转移,并支持自定义 `https://` 节点),**匿名 GET、不携带任何 Cookie**;两个开关都关闭时不产生任何请求;
 - 覆盖多 P 视频(按分 P `cid` 精确匹配)、站内切换视频、稍后再看与收藏夹播放页,以及在本扩展抽屉内打开的视频;
 - 开关位置:设置 → 通用 → 「视频内推广标记(SponsorBlock)」。
 
@@ -49,7 +49,8 @@ Firefox 使用 `corepack pnpm build-firefox`(产物在 `extension-firefox/`)。�
 
 | 版本 | 类型 | 摘要 |
 | --- | --- | --- |
-| **0.41.22** | 修复 | 第三方顶栏(Bilibili Evolved 自定义顶栏)在开机时先露出的问题 |
+| **0.41.23** | 修复 | 替换已停服的 SponsorBlock 数据源(双主节点+自定义地址);修复悬停预览黑屏与风控 `v_voucher`;修复长时休眠唤醒重载空白、消息失效及后台报错 |
+| 0.41.22 | 修复 | 第三方顶栏(Bilibili Evolved 自定义顶栏)在开机时先露出的问题 |
 | 0.41.21 | 修复 | 顶栏隐藏规则前移到 CSS,打开视频页不再先露出原生 B 站顶栏 |
 | 0.41.20 | 修复 | 消息抽屉在长开页面加载失败;视频页顶栏启动时未及时美化;DOMPurify 安全升级 |
 | 0.41.19 | 诊断 | 非 0 码日志统一到后台代理一处,覆盖所有接口 |
@@ -70,6 +71,18 @@ Firefox 使用 `corepack pnpm build-firefox`(产物在 `extension-firefox/`)。�
 | 0.41.4 | 重构 | 后台消息监听直接注册;移除 webext-bridge 运行时依赖 |
 | 0.41.3 | 安全 | 容器 Cookie 仅限 B 站域、发送者/origin 校验、权限收敛 |
 | 0.41.2 | 修复 | 首页推荐迁移到现行 WBI V8 接口;过滤广告与不完整卡片 |
+
+### 0.41.23
+
+- **替换已停服的 SponsorBlock 数据源**:原 `bsbsb.top` 已于 2026 年 12 月 4 日停服(返回 404 HTML / `Service unavailable`)。现迁移至活跃社区 **Re:BilibiliSponsorBlock** 官方双主节点(`bsb.mugendaimewtype.com` 优先,失败/超时 6 秒自动切换 `bsb.prts.cc`,显式 `credentials: 'omit'` 严格匿名),并在设置页新增可选的「自定义数据服务器」输入框;同时 `filterSponsorSegments` 仅保留 `actionType === 'skip'` 分段,避免误跳 `mute`/`full` 标记。
+- **修复悬停视频预览部分视频黑屏一直无法播放**:定位到两个叠加根因——(1) 原 `/x/player/wbi/playurl` 在扩展后台未带 WBI 签名请求时会高频触发 B 站风控返回 `v_voucher`(无 `durl`);(2) 主地址常分配不稳定的 PCDN 节点(`*.edge.mountaintoys.cn:4483`),Edge 直连直接 `ERR_CONNECTION_CLOSED`,而 `<video bg-black>` 在首帧解码前就盖住了封面且无备用源切换。现改为 `/x/player/playurl` + `platform=html5`、优先官方 `bilivideo.com` CDN、失败或 4 秒未解码自动切备用源、首帧就绪前保持透明不遮封面、并检测签名 `deadline` 过期自动重拉。
+- **修复页面长时间暂停/休眠后切回出现重载空白与消息失效**:
+  - `api.ts` 增加 MV3 Service Worker 冷启动/瞬态断连退避重试与 20 秒客户端兜底超时;
+  - 首页推荐(`ForYou`)及各列表页区分「加载失败」与「没有更多内容」,提供刷新重试按钮并在 `visibilitychange`/`online` 切回可见时自动恢复;损坏封面图在唤醒时自动重试一次;
+  - 新旧两套顶栏(`TopBar` / `OldTopBar`)不再因单次网络抖动把登录态置为未登录而隐藏消息铃铛,补齐未读数/动态数判空与容错、切回页面自动刷新;
+  - 消息抽屉(`NotificationsDrawer`)在打开态跨 5 分钟以上休眠切回时自动重建 iframe、顶栏新增「刷新」按钮、修复快速重开定时器竞态与 `Esc` 快捷键监听。
+- **清理扩展错误面板误报**:后台 SponsorBlock 安全解析不再对 404/5xx HTML 抛 `SyntaxError`;`apiListenerFactory` 同步放行 `openLinkInBackground` 等 `tabs.ts` 消息,消除后台监听器串扰日志。
+- **验证**:单元测试增至 **10 文件 / 72 测试全通过**;全量静态门禁、Chromium/Firefox 构建、主页回归 9/9、顶栏时序回归 0 帧,以及真机 Edge 悬停预览 6/6 与新视频 `BV19uStzCEC2` 推广标记+自动跳过均通过。
 
 ### 0.41.22
 
@@ -139,9 +152,9 @@ Firefox 使用 `corepack pnpm build-firefox`(产物在 `extension-firefox/`)。�
 
 | 项目 | 说明 |
 | --- | --- |
-| 新增权限 | `https://bsbsb.top/*` — 仅在开启推广标记/自动跳过时使用,匿名请求 |
-| 移除权限 | `tabs`;`webRequest` 仅在 Firefox 构建中保留(多账户容器场景需要) |
-| 第三方请求 | 开启推广功能时,视频页会把 BV 号匿名 GET 到 bsbsb.top;两个开关都关闭时不产生任何请求。图标全部在构建期内联进 `style.css`,运行时不请求任何第三方图标服务 |
+| 新增权限 | `https://bsb.mugendaimewtype.com/*`、`https://bsb.prts.cc/*` — Re:BilibiliSponsorBlock 社区数据库双主节点(替代已停服的 `bsbsb.top`),仅在开启推广标记/自动跳过时匿名 GET |
+| 移除权限 | `tabs`、`https://bsbsb.top/*`;`webRequest` 仅在 Firefox 构建中保留(多账户容器场景需要) |
+| 第三方请求 | 开启推广功能时,视频页会把 BV 号匿名 GET 到内置双主节点(或用户自定义的 `https://` 节点),不携带任何 Cookie;两个开关都关闭时不产生任何请求。图标全部在构建期内联进 `style.css`,运行时不请求任何第三方图标服务 |
 
 ## 🧪 开发
 
